@@ -140,7 +140,7 @@ V.ambiente = function () {
 
   return `
     <div class="crumb">
-      <div class="crumb-links"><a href="#/projetos">Meus Projetos</a> <span>/</span> <span>${esc(p.nome)}</span></div>
+      <div class="crumb-links"><a href="#/projetos">Meus Projetos</a></div>
       <button class="btn s bell" data-a="lemb" title="Avisos e prazos">
         ${ico('bell', 15)} <span>Avisos</span> <b ${lembretes().length ? '' : 'hidden'}>${lembretes().length}</b>
       </button>

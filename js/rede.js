@@ -65,9 +65,9 @@ const Rede = {
     const m = $('#modal');
     if (!m) return;
     m.innerHTML = `<div class="box" style="max-width:400px">
-      <h3>Alterar nome de usuário</h3>
+      <h3>Alterar nome do usuário</h3>
       <form id="f-editar-nome">
-        <label>Nome neste aparelho *</label>
+        <label>Nome do usuário *</label>
         <input name="nome" required maxlength="60" value="${esc(atual)}">
         <div class="acts" style="margin-top:14px">
           <button type="button" class="btn" data-a="fechar">Cancelar</button>
@@ -177,6 +177,15 @@ const Rede = {
     if (this.timerHeartbeat) clearInterval(this.timerHeartbeat);
     this.timerHeartbeat = setInterval(() => {
       if (document.visibilityState === 'visible') this.sincronizar();
-    }, 60000);
+    }, 12000);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        this.sincronizar();
+        if (location.hash.slice(2) === 'mensagens' && typeof ChatUsuario !== 'undefined') {
+          ChatUsuario.carregar(true);
+        }
+      }
+    });
   }
 };

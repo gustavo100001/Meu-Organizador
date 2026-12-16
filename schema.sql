@@ -22,9 +22,11 @@ CREATE TABLE IF NOT EXISTS avisos_unicos (
   id TEXT PRIMARY KEY,
   titulo TEXT NOT NULL,
   mensagem TEXT NOT NULL,
+  device_id TEXT DEFAULT NULL,
   ativo INTEGER DEFAULT 1,
   criado_em INTEGER NOT NULL
 );
+
 
 CREATE TABLE IF NOT EXISTS avisos_vistos (
   aviso_id TEXT NOT NULL,

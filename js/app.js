@@ -3,18 +3,17 @@
 /* ==========================================================================
    1. CONFIGURAÇÃO DO MENU DE NAVEGAÇÃO E TÍTULOS
    ========================================================================== */
-const NAV = [
+var NAV = [
   ['ambiente', 'Ambiente'],
   ['financas', 'Finanças'],
-  ['mensagens', 'Mensagens'],
   ['config', 'Ajustes']
 ];
 
-const TITULOS = {
+var TITULOS = {
   projetos: 'Meus Projetos',
   ambiente: 'Ambiente',
   financas: 'Finanças',
-  mensagens: 'Mensagens',
+  mensagens: 'Dúvidas e Suporte',
   avisos: 'Avisos e Notificações',
   config: 'Ajustes',
   admin: 'Painel Administrador'
@@ -36,14 +35,39 @@ window.addEventListener('appinstalled', () => {
 });
 
 /* ==========================================================================
-   2. TELA DE NOTIFICAÇÕES DO SISTEMA (#/avisos)
+   2. INTEGRAÇÃO DAS MENSAGENS DO SUPORTE NOS LEMBRETES E TELA DE AVISOS
    ========================================================================== */
+if (typeof lembretes === 'function' && !lembretes._comSuporte) {
+  const _lembretesBase = lembretes;
+  window.lembretes = function () {
+    const lista = _lembretesBase() || [];
+    const naoLidas = typeof Rede !== 'undefined' ? Number(Rede.naoLidas || 0) : 0;
+    if (naoLidas > 0) {
+      lista.unshift({
+        id: 'suporte-nao-lidas',
+        grupo: 'suporte',
+        tipo: 'suporte',
+        tipoLbl: 'Suporte',
+        titulo: naoLidas === 1
+          ? '1 nova mensagem do suporte'
+          : `${naoLidas} novas mensagens do suporte`,
+        sub: 'Clique em Abrir para ler e responder no chat de suporte.',
+        data: hoje(),
+        d: 0
+      });
+    }
+    return lista;
+  };
+  window.lembretes._comSuporte = true;
+}
+
 V.avisos = function () {
   const L = lembretes();
   if (!L.length) {
     return vazio('Nenhum aviso pendente. Suas tarefas, contas e parcelas estão em dia!', 'bell');
   }
 
+  const suporte = L.filter(x => x.grupo === 'suporte');
   const atrasados = L.filter(x => x.grupo === 'atrasados');
   const deHoje = L.filter(x => x.grupo === 'hoje');
   const porPrioridade = L.filter(x => x.grupo === 'prioridade');
@@ -51,25 +75,30 @@ V.avisos = function () {
 
   const renderCard = item => {
     const mesItem = (item.data || '').slice(0, 7);
-    const acaoPrincipal = item.tipo === 'tarefa'
-      ? `<button class="btn s" data-a="tog" data-id="${item.id}">Concluir</button>`
-      : item.tipo === 'conta'
-        ? `<button class="btn s" data-a="pagar" data-id="${item.id}">Pagar</button>`
-        : `<button class="btn s" data-a="pagarp" data-id="${item.id}" data-x="${item.parcelaN}">Pagar</button>`;
+    const acaoPrincipal = item.tipo === 'suporte'
+      ? ''
+      : item.tipo === 'tarefa'
+        ? `<button class="btn s" data-a="tog" data-id="${item.id}">Concluir</button>`
+        : item.tipo === 'conta'
+          ? `<button class="btn s" data-a="pagar" data-id="${item.id}">Pagar</button>`
+          : `<button class="btn s" data-a="pagarp" data-id="${item.id}" data-x="${item.parcelaN}">Pagar</button>`;
 
     const priSelectHtml = item.tipo === 'tarefa'
       ? `<span class="pri-badge ${item.pri}" title="Alterar prioridade"><i></i><select data-a="priTarefa" data-id="${item.id}" aria-label="Alterar prioridade">${PRI.map(([k, l]) => `<option value="${k}" ${item.pri === k ? 'selected' : ''}>Prioridade ${l}</option>`).join('')}</select></span>`
       : '';
 
     const cardPriCls = item.tipo === 'tarefa' ? `pri-${item.pri}` : '';
-    const tagsHtml = item.grupo === 'prioridade'
-      ? `${priSelectHtml}
-         <span class="tag mut">Tarefa</span>
-         <span>Criada ${tempoDecorrido(item.criadoMs)}</span>`
-      : `<span class="tag ${cls(item.d)}">${quando(item.d)}</span>
-         ${priSelectHtml}
-         <span class="tag mut">${esc(item.tipoLbl)}</span>
-         <span>Data: ${fd(item.data)}</span>`;
+    const tagsHtml = item.tipo === 'suporte'
+      ? `<span class="tag late">Nova</span>
+         <span class="tag mut">Suporte</span>`
+      : item.grupo === 'prioridade'
+        ? `${priSelectHtml}
+           <span class="tag mut">Tarefa</span>
+           <span>Criada ${tempoDecorrido(item.criadoMs)}</span>`
+        : `<span class="tag ${cls(item.d)}">${quando(item.d)}</span>
+           ${priSelectHtml}
+           <span class="tag mut">${esc(item.tipoLbl)}</span>
+           <span>Data: ${fd(item.data)}</span>`;
 
     return `<div class="dcard ${cardPriCls}">
       <div class="dcard-top">
@@ -93,7 +122,8 @@ V.avisos = function () {
     ? `<h2>${titulo} (${lista.length})</h2>${lista.map(renderCard).join('')}`
     : '';
 
-  return blocoGrupo('Atrasados', atrasados) +
+  return blocoGrupo('Mensagens do suporte', suporte) +
+    blocoGrupo('Atrasados', atrasados) +
     blocoGrupo('Vencem hoje', deHoje) +
     blocoGrupo('Tarefas de alta prioridade', porPrioridade) +
     blocoGrupo('Próximos 3 dias', proximos);
@@ -116,8 +146,9 @@ function render() {
     const naoLidas = typeof Rede !== 'undefined' ? Rede.naoLidas : 0;
 
     const nav = NAV.map(([k, l]) => {
-      const badge = (k === 'mensagens' && naoLidas > 0) ? `<span class="nav-badge">${naoLidas}</span>` : '';
-      return `<a class="nv ${k === rota ? 'on' : ''}" href="#/${k}">${ico(k === 'mensagens' ? 'bell' : k, 18)}<span>${l}</span>${badge}</a>`;
+      const ativo = k === rota || (k === 'config' && rota === 'mensagens');
+      const badge = (k === 'config' && naoLidas > 0) ? `<span class="nav-badge">${naoLidas}</span>` : '';
+      return `<a class="nv ${ativo ? 'on' : ''}" href="#/${k}">${ico(k, 18)}<span>${l}</span>${badge}</a>`;
     }).join('');
 
     $('#side').innerHTML = `<a class="logo" href="#/projetos" title="Ver Meus Projetos">Meu Organizador</a>` + nav;
@@ -137,6 +168,8 @@ function render() {
       ligarEventosMensagens();
     } else if (rota === 'admin' && typeof ligarEventosAdmin === 'function') {
       ligarEventosAdmin();
+      const admBox = $('#admin-chat-box');
+      if (admBox) admBox.scrollTop = admBox.scrollHeight;
     }
 
     const n = lembretes().length;
@@ -151,7 +184,6 @@ function render() {
    4. AÇÕES DOS BOTÕES (DICIONÁRIO GLOBAL DE COMANDOS)
    ========================================================================== */
 const A = {
-  /* --- Cadastros e modais --- */
   novo: d => { fechar(); ent(d.t); },
   edit: d => { fechar(); ent(d.t, d.id); },
   del: d => { fechar(); apagar(d.t, d.id); },
@@ -159,7 +191,6 @@ const A = {
   sim: async () => { const f = pend; pend = null; fechar(); if (f) await f(); },
   set: d => { ui[d.k] = d.v; render(); },
 
-  /* --- Projetos e tarefas no Ambiente --- */
   abrirProj: d => {
     setProjAtivoId(d.id);
     ui.wsTab = 'abertas';
@@ -178,7 +209,6 @@ const A = {
     render();
   },
 
-  /* --- Pagamentos e navegação de período em Finanças --- */
   pagar: async d => {
     const c = S.contas.find(x => x.id === d.id);
     c.pago = c.pago ? null : hoje();
@@ -215,10 +245,11 @@ const A = {
     if (typeof gerarPdfFinancasMes === 'function') gerarPdfFinancasMes();
   },
 
-  /* --- Navegação da tela de Notificações --- */
   lemb: () => { location.hash = '#/avisos'; },
   irAviso: d => {
-    if (d.tipo === 'tarefa') {
+    if (d.tipo === 'suporte') {
+      location.hash = '#/mensagens';
+    } else if (d.tipo === 'tarefa') {
       if (d.proj) setProjAtivoId(d.proj);
       ui.wsTab = 'abertas';
       ui.wsForm = false;
@@ -231,7 +262,6 @@ const A = {
     }
   },
 
-  /* --- Ajustes, backup, PWA e nome de usuário --- */
   editarNomeUsuario: () => {
     if (typeof Rede !== 'undefined') Rede.abrirModalEditarNome();
   },
@@ -302,19 +332,23 @@ const A = {
   sair: () => { sessionStorage.setItem('saiu', '1'); render(); },
   entrar: () => { sessionStorage.removeItem('saiu'); render(); },
 
-  /* --- Mensagens do usuário e ações do Painel Admin --- */
   atualizarChat: () => {
-    if (typeof ChatUsuario !== 'undefined') ChatUsuario.carregar();
+    if (typeof ChatUsuario !== 'undefined') ChatUsuario.carregar(false);
   },
   admAba: d => {
     AdminPanel.aba = d.v;
     render();
   },
   admAtualizar: () => {
-    AdminPanel.carregarDashboard();
+    AdminPanel.carregarDashboard(false);
   },
   admSair: () => {
     AdminPanel.sair();
+  },
+  admAvisoDev: d => {
+    AdminPanel.aba = 'avisos';
+    AdminPanel.avisoDeviceId = d.id;
+    render();
   },
   admChatDev: async d => {
     AdminPanel.aba = 'mensagens';
@@ -322,7 +356,7 @@ const A = {
     render();
     try {
       await AdminPanel.api('admin/mensagens/lida', 'POST', { device_id: d.id });
-      await AdminPanel.carregarDashboard();
+      await AdminPanel.carregarDashboard(false);
     } catch (e) {}
   },
   admLockDev: async d => {
@@ -331,7 +365,7 @@ const A = {
         device_id: d.id,
         autorizado: d.v === '1'
       });
-      await AdminPanel.carregarDashboard();
+      await AdminPanel.carregarDashboard(false);
     } catch (e) {
       aviso(e.message);
     }
@@ -342,7 +376,7 @@ const A = {
         id: d.id,
         ativo: d.v === '1'
       });
-      await AdminPanel.carregarDashboard();
+      await AdminPanel.carregarDashboard(false);
     } catch (e) {
       aviso(e.message);
     }
@@ -430,7 +464,51 @@ addEventListener('hashchange', () => {
 });
 
 /* ==========================================================================
-   7. INICIALIZAÇÃO DO SISTEMA E PWA
+   7. MONITORAMENTO DE NOTIFICAÇÕES DO SUPORTE
+   ========================================================================== */
+let _ultSuporteLido = -1;
+function sincronizarNotifSuporte() {
+  if (typeof Rede === 'undefined') return;
+  const atual = Number(Rede.naoLidas || 0);
+  if (atual === _ultSuporteLido) return;
+
+  const anterior = _ultSuporteLido;
+  _ultSuporteLido = atual;
+
+  const n = lembretes().length;
+  if ($('#cnt')) {
+    $('#cnt').hidden = !n;
+    $('#cnt').textContent = n;
+  }
+
+  const rotaAtual = location.hash.slice(2);
+  if (rotaAtual === 'avisos' || rotaAtual === 'config') render();
+
+  if (atual > 0 && atual > anterior && rotaAtual !== 'mensagens') {
+    const jaNotificado = Number(sessionStorage.getItem('notif_suporte_qtd') || 0);
+    if (atual > jaNotificado) {
+      sessionStorage.setItem('notif_suporte_qtd', String(atual));
+      if (typeof notifLigada === 'function' && notifLigada() && 'Notification' in window && Notification.permission === 'granted') {
+        const notif = new Notification('Meu Organizador — Suporte', {
+          body: atual === 1
+            ? 'Você recebeu uma nova mensagem do suporte.'
+            : `Você recebeu ${atual} novas mensagens do suporte.`
+        });
+        notif.onclick = () => {
+          window.focus();
+          location.hash = '#/mensagens';
+        };
+      }
+    }
+  } else if (atual === 0) {
+    sessionStorage.removeItem('notif_suporte_qtd');
+  }
+}
+
+setInterval(sincronizarNotifSuporte, 3000);
+
+/* ==========================================================================
+   8. INICIALIZAÇÃO DO SISTEMA E PWA
    ========================================================================== */
 $('#bell-ico').innerHTML = ico('bell', 16);
 $('#exit-ico').innerHTML = ico('logout', 24);
@@ -440,6 +518,7 @@ render();
 IDB.carregarTudo().then(() => {
   render();
   notificar();
+  sincronizarNotifSuporte();
 }).catch(() => {});
 
 if (typeof Rede !== 'undefined') {

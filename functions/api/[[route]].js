@@ -3,6 +3,18 @@ const SESSAO_ADMIN_MS = 30 * 60 * 1000;       // 30 minutos de sessão inativa
 const BLOQUEIO_LOGIN_MS = 15 * 60 * 1000;     // 15 minutos de bloqueio após 5 erros
 const MAX_TENTATIVAS = 5;
 
+let schemaAtualizado = false;
+
+async function garantirColunas(env) {
+  if (schemaAtualizado) return;
+  try {
+    await env.DB.prepare('ALTER TABLE avisos_unicos ADD COLUMN device_id TEXT DEFAULT NULL').run();
+  } catch (e) {
+    // Coluna já existe
+  }
+  schemaAtualizado = true;
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -54,7 +66,6 @@ async function verificarSessaoAdmin(request, env) {
     return null;
   }
 
-  // Renova expiração por mais 30 minutos a cada ação válida
   await env.DB.prepare('UPDATE sessoes_admin SET expira_em = ? WHERE token_hash = ?')
     .bind(agora + SESSAO_ADMIN_MS, hash)
     .run();
@@ -67,6 +78,8 @@ export async function onRequest(context) {
   if (!env.DB) {
     return json({ ok: false, erro: 'Banco D1 não vinculado ao projeto.' }, 500);
   }
+
+  await garantirColunas(env);
 
   const url = new URL(request.url);
   const rota = url.pathname.replace(/^\/api\/?/, '');
@@ -107,16 +120,17 @@ export async function onRequest(context) {
       ).bind(deviceId).first();
 
       const avisoUnico = await env.DB.prepare(
-        `SELECT a.id, a.titulo, a.mensagem, a.criado_em
+        `SELECT a.id, a.titulo, a.mensagem, a.device_id, a.criado_em
          FROM avisos_unicos a
          WHERE a.ativo = 1
+           AND (a.device_id IS NULL OR a.device_id = '' OR a.device_id = ?)
            AND NOT EXISTS (
              SELECT 1 FROM avisos_vistos v
              WHERE v.aviso_id = a.id AND v.device_id = ?
            )
          ORDER BY a.criado_em DESC
          LIMIT 1`
-      ).bind(deviceId).first();
+      ).bind(deviceId, deviceId).first();
 
       return json({
         ok: true,
@@ -219,7 +233,6 @@ export async function onRequest(context) {
         return json({ ok: false, erro: 'Credenciais de administrador não configuradas no painel da Cloudflare.' }, 500);
       }
 
-      // Verifica bloqueio por tentativas recentes
       const limiteTempo = agora - BLOQUEIO_LOGIN_MS;
       const falhas = await env.DB.prepare(
         'SELECT COUNT(*) as total FROM tentativas_login WHERE sucesso = 0 AND criado_em > ? AND (ip = ? OR (device_id != "" AND device_id = ?))'
@@ -242,7 +255,6 @@ export async function onRequest(context) {
         return json({ ok: false, erro: `Usuário, senha ou PIN incorretos. (${restantes} tentativa(s) restante(s))` }, 401);
       }
 
-      // Verifica trava por aparelho autorizado (se ativada no painel)
       const travados = await env.DB.prepare(
         'SELECT COUNT(*) as total FROM devices WHERE admin_autorizado = 1'
       ).first();
@@ -261,7 +273,6 @@ export async function onRequest(context) {
         }
       }
 
-      // Limpa sessões expiradas e registra novo token
       await env.DB.prepare('DELETE FROM sessoes_admin WHERE expira_em < ?').bind(agora).run();
       const tokenBruto = gerarId() + '-' + gerarId();
       const tokenHash = await sha256Hex(tokenBruto);
@@ -296,7 +307,6 @@ export async function onRequest(context) {
         return json({ ok: false, erro: 'Sessão expirada ou não autorizada.' }, 401);
       }
 
-      /* --- Carregar dados completos do painel --- */
       if (rota === 'admin/dashboard' && metodo === 'GET') {
         const { results: devices } = await env.DB.prepare(
           `SELECT d.*,
@@ -320,10 +330,13 @@ export async function onRequest(context) {
 
         const { results: avisos } = await env.DB.prepare(
           `SELECT a.*,
+            d.nome as destino_nome,
+            d.plataforma as destino_plataforma,
             (SELECT COUNT(*) FROM avisos_vistos v WHERE v.aviso_id = a.id) as total_vistos
            FROM avisos_unicos a
+           LEFT JOIN devices d ON d.id = a.device_id
            ORDER BY a.criado_em DESC
-           LIMIT 30`
+           LIMIT 40`
         ).all();
 
         const { results: logs } = await env.DB.prepare(
@@ -339,7 +352,6 @@ export async function onRequest(context) {
         });
       }
 
-      /* --- Marcar mensagens de um usuário como lidas e responder --- */
       if (rota === 'admin/mensagens/lida' && metodo === 'POST') {
         const body = await request.json();
         const deviceId = String(body.device_id || '').trim();
@@ -370,18 +382,19 @@ export async function onRequest(context) {
         return json({ ok: true });
       }
 
-      /* --- Criar ou encerrar aviso de visualização única --- */
       if (rota === 'admin/aviso' && metodo === 'POST') {
         const body = await request.json();
         const titulo = String(body.titulo || '').trim().slice(0, 100);
         const mensagem = String(body.mensagem || '').trim().slice(0, 1000);
+        const deviceId = String(body.device_id || '').trim().slice(0, 80);
+
         if (!titulo || !mensagem) {
           return json({ ok: false, erro: 'Preencha o título e a mensagem do aviso.' }, 400);
         }
 
         await env.DB.prepare(
-          'INSERT INTO avisos_unicos (id, titulo, mensagem, ativo, criado_em) VALUES (?, ?, ?, 1, ?)'
-        ).bind(gerarId(), titulo, mensagem, agora).run();
+          'INSERT INTO avisos_unicos (id, titulo, mensagem, device_id, ativo, criado_em) VALUES (?, ?, ?, ?, 1, ?)'
+        ).bind(gerarId(), titulo, mensagem, deviceId || null, agora).run();
 
         return json({ ok: true });
       }
@@ -394,7 +407,6 @@ export async function onRequest(context) {
         return json({ ok: true });
       }
 
-      /* --- Autorizar/Remover trava de aparelho para Admin --- */
       if (rota === 'admin/device/lock' && metodo === 'POST') {
         const body = await request.json();
         const deviceId = String(body.device_id || '').trim();

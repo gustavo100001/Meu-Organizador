@@ -31,8 +31,8 @@ const ico = (n, sz = 18) =>
 const TEMAS = {
   light: { nome: 'Claro',      ico: 'sun' },
   dark:  { nome: 'Escuro',     ico: 'moon' },
-  rosa:  { nome: 'Rosa claro', ico: 'heart' },
-  azul:  { nome: 'Azul claro', ico: 'droplet' }
+  azul:  { nome: 'Azul claro', ico: 'droplet' },
+  rosa:  { nome: 'Rosa claro', ico: 'heart' }
 };
 
 const CORES = {
@@ -46,20 +46,47 @@ const CORES = {
 };
 
 /* ==========================================================================
-   3. APLICAÇÃO DO TEMA, COR E MODO DE LAYOUT
+   3. APLICAÇÃO DO TEMA, COR DE DESTAQUE E BARRAS DO SISTEMA (MOBILE/DESKTOP)
    ========================================================================== */
 function aplicarAparencia() {
-  let tema = 'dark';
-  let cor = 'azul';
+  let tema = null;
+  let cor = null;
   let desktop = '0';
-  try {
-    tema = localStorage.getItem('tema') || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light');
-    cor = localStorage.getItem('cor_tema') || 'azul';
-    desktop = localStorage.getItem('modo_desktop') || '0';
-  } catch (e) {}
 
-  if (!TEMAS[tema]) tema = 'dark';
+  try {
+    tema = localStorage.getItem('tema');
+    cor = localStorage.getItem('cor_tema');
+    desktop = localStorage.getItem('modo_desktop') || '0';
+
+    if (!tema) {
+      const jaUsava = Boolean(
+        localStorage.getItem('meu_org_device_id') ||
+        localStorage.getItem('meu_org_nome') ||
+        cor ||
+        localStorage.getItem('modo_desktop') ||
+        localStorage.getItem('notif_on')
+      );
+      tema = jaUsava
+        ? (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light')
+        : 'azul';
+      localStorage.setItem('tema', tema);
+    }
+
+    if (!cor) {
+      cor = 'azul';
+      localStorage.setItem('cor_tema', cor);
+    }
+  } catch (e) {
+    tema = tema || 'azul';
+    cor = cor || 'azul';
+  }
+
+  if (cor === 'verde') cor = 'esmeralda';
+  if (cor === 'laranja') cor = 'ambar';
+
+  if (!TEMAS[tema]) tema = 'azul';
   if (!CORES[cor]) cor = 'azul';
+
   document.documentElement.dataset.theme = tema;
   document.documentElement.dataset.desktop = desktop === '1' ? '1' : '0';
 
@@ -68,4 +95,30 @@ function aplicarAparencia() {
   r.setProperty('--ac', pal[0]);
   r.setProperty('--actx', pal[1]);
   r.setProperty('--acs', pal[2]);
+  r.colorScheme = tema === 'dark' ? 'dark' : 'light';
+
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m => m.remove());
+  const metaTheme = document.createElement('meta');
+  metaTheme.name = 'theme-color';
+  metaTheme.content = pal[0];
+  document.head.appendChild(metaTheme);
+
+  let metaScheme = document.querySelector('meta[name="color-scheme"]');
+  if (!metaScheme) {
+    metaScheme = document.createElement('meta');
+    metaScheme.name = 'color-scheme';
+    document.head.appendChild(metaScheme);
+  let metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (!metaTheme) {
+    metaTheme = document.createElement('meta');
+    metaTheme.name = 'theme-color';
+    document.head.appendChild(metaTheme);
+  }
+  metaTheme.setAttribute('content', pal[0]);
+
+  }
+  metaScheme.content = tema === 'dark' ? 'dark' : 'light';
+  
 }
+
+aplicarAparencia();

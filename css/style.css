@@ -1,7 +1,4 @@
 /* ==========================================================================
-   1. VARIÁVEIS DE TEMA (MODO CLARO E MODO ESCURO)
-   ========================================================================== */
-/* ==========================================================================
    1. VARIÁVEIS DE TEMA (CLARO, ESCURO, ROSA CLARO E AZUL CLARO)
    ========================================================================== */
 :root {
@@ -810,3 +807,265 @@ input[type=month] { width: auto; }
   padding: 1px 6px;
   border-radius: 999px;
 }
+
+/* ==========================================================================
+   AJUSTES: CABEÇALHOS DE CATEGORIA, SELETOR DE COR E SWITCHES
+   ========================================================================== */
+.cfg-sec {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--mut);
+  margin: 18px 0 6px 2px;
+}
+
+.cfg-sec:first-child {
+  margin-top: 2px;
+}
+
+.cor-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cor-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+}
+
+.cfg-sw {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.cfg-sw input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.cfg-sw span {
+  position: absolute;
+  inset: 0;
+  background: var(--bd);
+  border-radius: 999px;
+  transition: background 0.2s ease;
+}
+
+.cfg-sw span::before {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  left: 3px;
+  top: 3px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s ease;
+}
+
+.cfg-sw input:checked + span {
+  background: var(--actx);
+}
+
+.cfg-sw input:checked + span::before {
+  transform: translateX(20px);
+}
+
+/* ==========================================================================
+   AJUSTES DE RESPONSIVIDADE (CELULAR)
+   ========================================================================== */
+.ws-btn {
+  gap: 8px;
+}
+
+@media (max-width: 768px) {
+  html:not([data-desktop="1"]) .g2:has(> .kpi) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  html:not([data-desktop="1"]) .g2:has(> .kpi) .kpi {
+    padding: 12px 14px;
+    min-height: auto;
+  }
+
+  html:not([data-desktop="1"]) .ws-btn {
+    width: auto;
+    gap: 7px;
+  }
+}
+
+/* ==========================================================================
+   NAVEGAÇÃO DE FINANÇAS (2 BOTÕES PRINCIPAIS + 3 SECUNDÁRIOS)
+   ========================================================================== */
+.fin-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 18px;
+}
+
+.fin-nav-main {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.fin-btn-main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 64px;
+  padding: 14px 16px;
+  border-radius: var(--r);
+  border: 1.5px solid var(--bd);
+  background: var(--card);
+  color: var(--tx);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+/* Botão Ganhos (verde bem clarinho) */
+.fin-btn-main[data-v="receitas"] {
+  background: #fcfdfc;
+  border-color: #c6e9d0;
+  color: var(--ok);
+}
+
+.fin-btn-main[data-v="receitas"]:hover {
+  background: #fbfcfb;
+  border-color: var(--ok);
+}
+
+.fin-btn-main[data-v="receitas"].on {
+  background: #fcfdfc;
+  border-color: var(--ok);
+  box-shadow: 0 0 0 1px var(--ok);
+}
+
+/* Botão Gastos (vermelho bem clarinho) */
+.fin-btn-main[data-v="despesas"] {
+  background: #f8f7f7;
+  border-color: #f5c9c6;
+  color: var(--er);
+}
+
+.fin-btn-main[data-v="despesas"]:hover {
+  background: #faf9f9;
+  border-color: var(--er);
+}
+
+.fin-btn-main[data-v="despesas"].on {
+  background: #fbe2e0;
+  border-color: var(--er);
+  box-shadow: 0 0 0 1px var(--er);
+}
+
+/* Adaptação para o tema Escuro */
+[data-theme=dark] .fin-btn-main[data-v="receitas"] {
+  background: var(--card);
+  border-color: #234d33;
+  color: var(--ok);
+}
+
+[data-theme=dark] .fin-btn-main[data-v="receitas"].on {
+  border-color: var(--ok);
+  box-shadow: 0 0 0 1px var(--ok);
+}
+
+[data-theme=dark] .fin-btn-main[data-v="despesas"] {
+  background: var(--card);
+  border-color: #5c282c;
+  color: var(--er);
+}
+
+[data-theme=dark] .fin-btn-main[data-v="despesas"].on {
+  border-color: var(--er);
+  box-shadow: 0 0 0 1px var(--er);
+}
+
+.fin-nav-sub {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fin-btn-sub {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 9px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--bd);
+  background: var(--card);
+  color: var(--mut);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.fin-btn-sub:hover {
+  border-color: var(--ac);
+  color: var(--tx);
+}
+
+.fin-btn-sub.on {
+  background: var(--acs);
+  border-color: var(--ac);
+  color: var(--actx);
+}
+
+/* ==========================================================================
+   COR DE DESTAQUE NAS ABAS (SELECIONADO) E HOVER SUAVE
+   ========================================================================== */
+.nv,
+.fin-btn-sub,
+.ws-btn,
+.chip {
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.nv.on,
+:root:not([data-desktop="1"]) #bottom .nv.on,
+.fin-btn-sub.on,
+.ws-btn.on,
+.chip.on {
+  background: var(--ac);
+  border-color: var(--ac);
+  color: #fff;
+}
+
+.nv:hover:not(.on),
+:root:not([data-desktop="1"]) #bottom .nv:hover:not(.on),
+.ws-btn:hover:not(.on) {
+  background: var(--card2);
+  color: var(--tx);
+}
+
+.fin-btn-sub:hover:not(.on),
+.chip:hover:not(.on) {
+  background: var(--card2);
+  border-color: var(--bd);
+  color: var(--tx);
+}
+
+

@@ -1,15 +1,15 @@
 "use strict";
 
-const CACHE_NAME = 'meu-organizador-v2';
+const CACHE_NAME = 'meu-organizador-v26';
 const ARQUIVOS_BASE = [
   './',
   './index.html',
   './manifest.json',
   './icon.svg',
   './css/style.css',
+  './css/responsive.css',
   './js/armazenamento.js',
   './js/tema.js',
-  './js/icones.js',
   './js/utils.js',
   './js/projetos.js',
   './js/ambiente.js',
@@ -20,6 +20,7 @@ const ARQUIVOS_BASE = [
   './js/admin.js',
   './js/app.js'
 ];
+
 
 /* Instala e salva os arquivos essenciais para uso offline */
 self.addEventListener('install', e => {

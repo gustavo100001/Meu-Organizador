@@ -4,9 +4,11 @@ window.V = window.V || {};
 const AdminPanel = {
   aba: 'aparelhos',
   deviceChatId: '',
+  avisoDeviceId: '',
   dados: null,
   erroLogin: '',
   carregando: false,
+  timerPoll: null,
 
   getToken() {
     try { return sessionStorage.getItem('meu_org_admin_token') || ''; } catch (e) { return ''; }
@@ -49,21 +51,44 @@ const AdminPanel = {
     return data;
   },
 
-  async carregarDashboard() {
+  async carregarDashboard(silencioso = false) {
     if (!this.getToken() || this.carregando) return;
     this.carregando = true;
     try {
-      this.dados = await this.api('admin/dashboard');
+      const novo = await this.api('admin/dashboard');
+      const mudou = JSON.stringify(novo) !== JSON.stringify(this.dados);
+      this.dados = novo;
       if (!this.deviceChatId && this.dados.devices.length) {
         const comNaoLida = this.dados.devices.find(d => d.nao_lidas > 0);
         this.deviceChatId = (comNaoLida || this.dados.devices[0]).id;
       }
+      if ((!silencioso || mudou) && location.hash.slice(2) === 'admin') {
+        const ativo = document.activeElement;
+        const digitando = ativo && (ativo.tagName === 'TEXTAREA' || ativo.tagName === 'INPUT');
+        if (!silencioso || !digitando) render();
+      }
     } catch (e) {
-      this.erroLogin = e.message;
+      if (!silencioso) {
+        this.erroLogin = e.message;
+        if (location.hash.slice(2) === 'admin') render();
+      }
     } finally {
       this.carregando = false;
-      if (location.hash.slice(2) === 'admin') render();
     }
+  },
+
+  iniciarAutoAtualizacao() {
+    if (this.timerPoll) clearInterval(this.timerPoll);
+    this.timerPoll = setInterval(() => {
+      if (location.hash.slice(2) !== 'admin' || !this.getToken()) {
+        clearInterval(this.timerPoll);
+        this.timerPoll = null;
+        return;
+      }
+      if (document.visibilityState === 'visible') {
+        this.carregarDashboard(true);
+      }
+    }, 5000);
   },
 
   async sair() {
@@ -101,7 +126,7 @@ function ligarEventosAdmin() {
           return;
         }
         AdminPanel.setToken(data.token);
-        await AdminPanel.carregarDashboard();
+        await AdminPanel.carregarDashboard(false);
       } catch (err) {
         AdminPanel.erroLogin = 'Erro de conexão com o servidor.';
         render();
@@ -112,8 +137,10 @@ function ligarEventosAdmin() {
     return;
   }
 
+  AdminPanel.iniciarAutoAtualizacao();
+
   if (!AdminPanel.dados && !AdminPanel.carregando) {
-    AdminPanel.carregarDashboard();
+    AdminPanel.carregarDashboard(false);
   }
 
   const fResp = $('#f-admin-resp');
@@ -130,7 +157,7 @@ function ligarEventosAdmin() {
           texto
         });
         fResp.querySelector('textarea').value = '';
-        await AdminPanel.carregarDashboard();
+        await AdminPanel.carregarDashboard(false);
       } catch (err) {
         aviso(err.message);
       } finally {
@@ -144,16 +171,21 @@ function ligarEventosAdmin() {
     fAviso.onsubmit = async e => {
       e.preventDefault();
       const fd_ = new FormData(fAviso);
+      const deviceId = String(fd_.get('device_id') || '');
       const btn = fAviso.querySelector('button');
       btn.disabled = true;
       try {
         await AdminPanel.api('admin/aviso', 'POST', {
+          device_id: deviceId,
           titulo: fd_.get('titulo'),
           mensagem: fd_.get('mensagem')
         });
+        AdminPanel.avisoDeviceId = '';
         fAviso.reset();
-        await AdminPanel.carregarDashboard();
-        aviso('Aviso publicado! Ele aparecerá uma única vez para cada usuário ao abrir o sistema.');
+        await AdminPanel.carregarDashboard(false);
+        aviso(deviceId
+          ? 'Aviso individual publicado! Ele aparecerá uma única vez para o aparelho selecionado.'
+          : 'Aviso geral publicado! Ele aparecerá uma única vez para cada usuário ao abrir o sistema.');
       } catch (err) {
         aviso(err.message);
       } finally {
@@ -236,6 +268,7 @@ V.admin = function () {
             </div>
             <div class="m">${esc(dev.plataforma || 'Navegador')} · Entrou em ${AdminPanel.fmtDataHora(dev.criado_em)} · Visto: ${dev.online ? '<b>Online agora</b>' : AdminPanel.fmtDataHora(dev.ultimo_acesso)}</div>
           </div>
+          <button class="btn s" data-a="admAvisoDev" data-id="${esc(dev.id)}">Aviso</button>
           <button class="btn s" data-a="admChatDev" data-id="${esc(dev.id)}">Mensagem</button>
           <button class="btn s ${dev.admin_autorizado ? 'd' : ''}" data-a="admLockDev" data-id="${esc(dev.id)}" data-v="${dev.admin_autorizado ? '0' : '1'}">
             ${dev.admin_autorizado ? 'Remover trava' : 'Autorizar Admin'}
@@ -260,7 +293,7 @@ V.admin = function () {
       <div class="c">
         ${devSel ? `
           <div class="t" style="margin-bottom:10px">Conversa com ${esc(devSel.nome)} <span class="m">(${esc(devSel.plataforma || '')})</span></div>
-          <div class="chat-box">
+          <div class="chat-box" id="admin-chat-box">
             ${msgsDev.length ? msgsDev.map(m => `<div class="chat-msg ${m.remetente === 'admin' ? 'me' : 'sup'}">
               <div class="chat-bubble">
                 <div class="chat-author">${m.remetente === 'admin' ? 'Você (Admin)' : esc(devSel.nome)}</div>
@@ -278,29 +311,43 @@ V.admin = function () {
     </div>`;
   }
 
-  /* --- ABA 3: BLOCO DE MENSAGEM DE VISUALIZAÇÃO ÚNICA --- */
+  /* --- ABA 3: BLOCO DE MENSAGEM DE VISUALIZAÇÃO ÚNICA (GERAL OU INDIVIDUAL) --- */
   if (AdminPanel.aba === 'avisos') {
+    const optsDestinos = d.devices.map(dev =>
+      `<option value="${esc(dev.id)}" ${AdminPanel.avisoDeviceId === dev.id ? 'selected' : ''}>${esc(dev.nome)} (${esc(dev.plataforma || 'Navegador')})</option>`
+    ).join('');
+
     conteudo = `<div class="c" style="margin-bottom:14px">
       <div class="t" style="margin-bottom:8px">Novo comunicado de visualização única</div>
-      <p class="m" style="margin-bottom:10px">Aparece automaticamente na tela assim que cada pessoa abrir o sistema e some definitivamente após clicar em "Entendi".</p>
+      <p class="m" style="margin-bottom:10px">Aparece automaticamente na tela ao abrir o sistema e some definitivamente após clicar em "Entendi".</p>
       <form id="f-admin-aviso">
+        <label>Destinatário *</label>
+        <select name="device_id">
+          <option value="">Todos os aparelhos</option>
+          ${optsDestinos}
+        </select>
         <label>Título *</label>
-        <input name="titulo" required maxlength="100" placeholder="Ex.: Boas-vindas, Feliz Natal, Novidade no sistema...">
+        <input name="titulo" required maxlength="100" placeholder="Ex.: Boas-vindas, Feliz Natal, Recado rápido...">
         <label>Mensagem *</label>
-        <textarea name="mensagem" rows="3" required maxlength="1000" placeholder="Escreva o comunicado para os usuários..."></textarea>
+        <textarea name="mensagem" rows="3" required maxlength="1000" placeholder="Escreva o comunicado..."></textarea>
         <div class="acts" style="margin-top:10px"><button class="btn p">Publicar aviso único</button></div>
       </form>
     </div>
     <h2>Histórico de comunicados</h2>
     <div class="c">
-      ${d.avisos.length ? d.avisos.map(av => `<div class="row">
-        <div class="grow">
-          <div class="t">${esc(av.titulo)} <span class="tag ${av.ativo ? 'ok' : 'mut'}">${av.ativo ? 'Ativo' : 'Encerrado'}</span></div>
-          <div class="m">${esc(av.mensagem)}</div>
-          <div class="m" style="margin-top:4px">Criado em ${AdminPanel.fmtDataHora(av.criado_em)} · Visualizado por <b>${av.total_vistos}</b> aparelho(s)</div>
-        </div>
-        <button class="btn s" data-a="admToggleAviso" data-id="${esc(av.id)}" data-v="${av.ativo ? '0' : '1'}">${av.ativo ? 'Encerrar' : 'Reativar'}</button>
-      </div>`).join('') : '<p class="m">Nenhum comunicado criado ainda.</p>'}
+      ${d.avisos.length ? d.avisos.map(av => {
+        const tagDestino = av.device_id
+          ? `<span class="tag media">Individual: ${esc(av.destino_nome || 'Aparelho')}</span>`
+          : `<span class="tag mut">Todos os aparelhos</span>`;
+        return `<div class="row">
+          <div class="grow">
+            <div class="t">${esc(av.titulo)} <span class="tag ${av.ativo ? 'ok' : 'mut'}">${av.ativo ? 'Ativo' : 'Encerrado'}</span> ${tagDestino}</div>
+            <div class="m">${esc(av.mensagem)}</div>
+            <div class="m" style="margin-top:4px">Criado em ${AdminPanel.fmtDataHora(av.criado_em)} · Visualizado por <b>${av.total_vistos}</b> aparelho(s)</div>
+          </div>
+          <button class="btn s" data-a="admToggleAviso" data-id="${esc(av.id)}" data-v="${av.ativo ? '0' : '1'}">${av.ativo ? 'Encerrar' : 'Reativar'}</button>
+        </div>`;
+      }).join('') : '<p class="m">Nenhum comunicado criado ainda.</p>'}
     </div>`;
   }
 

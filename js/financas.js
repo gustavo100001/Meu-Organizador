@@ -405,15 +405,40 @@ function gerarPdfFinancasMes() {
 
 V.financas = function () {
   const f = fin();
-  const T = [
+  const m = ui.fm;
+
+  const abasPrincipais = [
+    ['receitas', 'Ganhos', '<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>'],
+    ['despesas', 'Gastos', '<polyline points="23 18 13.5 8.5 8.5 13.5 1 6"/><polyline points="17 18 23 18 23 12"/>']
+  ];
+
+  const abasSecundarias = [
     ['resumo', 'Resumo'],
-    ['receitas', 'Ganhos'],
-    ['despesas', 'Gastos'],
     ['contas', 'Contas a pagar'],
     ['parcelas', 'Parcelamentos']
   ];
-  const m = ui.fm;
-  const head = `<div class="top"><div class="chips">${T.map(([k, l]) => `<button class="chip ${ui.ft === k ? 'on' : ''}" data-a="set" data-k="ft" data-v="${k}">${l}</button>`).join('')}</div>${seletorPeriodo(m)}</div>`;
+
+  const head = `
+    <div style="display:flex;justify-content:flex-end;margin-bottom:10px">
+      ${seletorPeriodo(m)}
+    </div>
+    <div class="fin-nav">
+      <div class="fin-nav-main">
+        ${abasPrincipais.map(([k, l, svg]) => `
+          <button type="button" class="fin-btn-main ${ui.ft === k ? 'on' : ''}" data-a="set" data-k="ft" data-v="${k}">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg}</svg>
+            <span>${l}</span>
+          </button>
+        `).join('')}
+      </div>
+      <div class="fin-nav-sub">
+        ${abasSecundarias.map(([k, l]) => `
+          <button type="button" class="fin-btn-sub ${ui.ft === k ? 'on' : ''}" data-a="set" data-k="ft" data-v="${k}">${l}</button>
+        `).join('')}
+      </div>
+    </div>
+  `;
+
   let b = '';
 
   /* --- ABA 1: RESUMO MENSAL --- */
