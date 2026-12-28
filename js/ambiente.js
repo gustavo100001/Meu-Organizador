@@ -27,6 +27,7 @@ function renderAmbienteLista(pid) {
         const stTag = done ? 'ok' : t.status === 'andamento' ? 'media' : 'mut';
         const pri = t.prioridade || 'media';
         const stt = t.status || 'a_fazer';
+        const anexos = anexosDeTarefa(t.id);
 
         return `<div class="dcard pri-${pri} ${done ? 'is-done' : ''}">
           <div class="dcard-top">
@@ -37,6 +38,9 @@ function renderAmbienteLista(pid) {
             </div>
             <div class="dcard-acts">
               ${atrasada(t) ? '<span class="tag late">Atrasada</span>' : ''}
+              <button type="button" class="btn s btn-anexo" data-a="addAnexo" data-id="${t.id}" title="Anexar PDF ou JPG (máx. 10 MB)">
+                ${ico('clip', 13)} <span>Anexar</span>
+              </button>
               <span class="tag ${stTag}">${LBL[stt] || 'A fazer'}</span>
               <button class="btn s" data-a="edit" data-t="tarefa" data-id="${t.id}">Editar</button>
               <select data-a="stTarefa" data-id="${t.id}" aria-label="Alterar status">
@@ -49,7 +53,19 @@ function renderAmbienteLista(pid) {
             <button class="chk ${done ? 'on' : ''}" data-a="tog" data-id="${t.id}" title="Marcar como concluída">${done ? ico('check', 14) : ''}</button>
             <div class="grow">
               <div class="dcard-title" ${done ? 'style="text-decoration:line-through;opacity:.7"' : ''}>${esc(t.titulo)}</div>
-              ${t.descricao ? `<p class="dcard-desc">${esc(t.descricao)}</p>` : ''}
+              ${htmlDescricaoTarefa(t)}
+              ${anexos.length ? `<div class="anexos-list">
+                ${anexos.map(a => `
+                  <div class="anexo-chip">
+                    <button type="button" class="anexo-open" data-a="verAnexo" data-id="${a.id}" title="Abrir ${esc(a.nome)}">
+                      ${ico(a.tipo === 'application/pdf' ? 'file' : 'image', 13)}
+                      <span class="anexo-nome">${esc(a.nome)}</span>
+                      <span class="anexo-tam">${formatarBytes(a.tamanho)}</span>
+                    </button>
+                    <button type="button" class="anexo-del" data-a="delAnexo" data-id="${a.id}" title="Apagar documento" aria-label="Apagar ${esc(a.nome)}">${ico('trash', 13)}</button>
+                  </div>
+                `).join('')}
+              </div>` : ''}
             </div>
           </div>
         </div>`;
@@ -63,7 +79,271 @@ function renderAmbienteLista(pid) {
 }
 
 /* ==========================================================================
-   2. EVENTOS DE BUSCA E FORMULÁRIO RÁPIDO DE TAREFA
+   2. UPLOAD, VISUALIZAÇÃO E EXCLUSÃO DE DOCUMENTOS (PDF / JPG)
+   ========================================================================== */
+function atualizarListaAmbiente() {
+  const p = obterProjetoAmbiente();
+  if (p && $('#ws-list')) renderAmbienteLista(p.id);
+  else if (typeof render === 'function') render();
+}
+
+let tarefaDestinoAnexo = '';
+let inputAnexoEl = null;
+
+function escolherAnexoParaTarefa(tarefaId) {
+  tarefaDestinoAnexo = tarefaId;
+  if (!inputAnexoEl) {
+    inputAnexoEl = document.createElement('input');
+    inputAnexoEl.type = 'file';
+    inputAnexoEl.accept = '.pdf,.jpg,.jpeg,application/pdf,image/jpeg';
+    inputAnexoEl.multiple = true;
+    inputAnexoEl.hidden = true;
+    document.body.appendChild(inputAnexoEl);
+
+    inputAnexoEl.addEventListener('change', async () => {
+      const files = Array.from(inputAnexoEl.files || []);
+      const tid = tarefaDestinoAnexo;
+      inputAnexoEl.value = '';
+      if (!files.length || !tid) return;
+
+      const erros = [];
+      let salvos = 0;
+
+      for (const file of files) {
+        const val = ehArquivoAnexoValido(file);
+        if (!val.ok) {
+          erros.push(`<b>${esc(file.name)}</b>: formato não aceito (envie PDF ou JPG).`);
+          continue;
+        }
+        if (file.size === 0) {
+          erros.push(`<b>${esc(file.name)}</b>: arquivo vazio.`);
+          continue;
+        }
+        if (file.size > LIMITE_ANEXO_BYTES) {
+          erros.push(`<b>${esc(file.name)}</b>: ${formatarBytes(file.size)} (limite de 10 MB).`);
+          continue;
+        }
+
+        const meta = {
+          id: uid(),
+          tarefaId: tid,
+          nome: file.name,
+          tipo: val.tipo,
+          tamanho: file.size,
+          criado_em: Date.now()
+        };
+
+        try {
+          const blobNormalizado = new Blob([file], { type: val.tipo });
+          await IDB.salvarAnexo(meta, blobNormalizado);
+          S.anexos_meta.push(meta);
+          salvos++;
+        } catch (err) {
+          erros.push(`<b>${esc(file.name)}</b>: não foi possível salvar (verifique o espaço disponível no aparelho).`);
+        }
+      }
+
+      if (salvos > 0) atualizarListaAmbiente();
+      if (erros.length) aviso(`Alguns arquivos não foram anexados:<br><br>${erros.join('<br>')}`);
+    });
+  }
+
+  inputAnexoEl.value = '';
+  inputAnexoEl.click();
+}
+
+async function abrirModalAnexo(anexoId) {
+  const meta = (S.anexos_meta || []).find(a => a.id === anexoId);
+  if (!meta) return aviso('Documento não encontrado.');
+
+  let blob = null;
+  try {
+    blob = await IDB.obterArquivo(anexoId);
+  } catch (e) {}
+
+  if (!blob) return aviso('Não foi possível abrir o arquivo salvo neste aparelho.');
+
+  limparUrlAnexo();
+  urlAnexoAtivo = URL.createObjectURL(blob);
+
+  const ehPdf = meta.tipo === 'application/pdf';
+  const corpo = ehPdf
+    ? `<iframe class="anexo-frame" src="${urlAnexoAtivo}" title="${esc(meta.nome)}"></iframe>
+       <p class="m" style="margin:8px 0 0">Se a prévia do PDF não aparecer no celular, toque em <b>Abrir em nova aba</b> ou <b>Baixar</b>.</p>`
+    : `<div class="anexo-preview"><img class="anexo-img" src="${urlAnexoAtivo}" alt="${esc(meta.nome)}"></div>`;
+
+  const box = $('#box');
+  box.classList.add('box-wide');
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
+      <div class="grow">
+        <div class="t" style="word-break:break-word">${esc(meta.nome)}</div>
+        <div class="m">${ehPdf ? 'Documento PDF' : 'Imagem JPG'} · ${formatarBytes(meta.tamanho)}</div>
+      </div>
+      <button type="button" class="btn s" data-a="fechar" title="Fechar">${ico('x', 15)}</button>
+    </div>
+    ${corpo}
+    <div class="acts" style="flex-wrap:wrap;justify-content:space-between">
+      <button type="button" class="btn d s" id="btn-del-anexo-modal">${ico('trash', 14)} Apagar</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn s" href="${urlAnexoAtivo}" target="_blank" rel="noopener">Abrir em nova aba</a>
+        <a class="btn p s" href="${urlAnexoAtivo}" download="${esc(meta.nome)}">${ico('download', 14)} Baixar</a>
+      </div>
+    </div>
+  `;
+
+  $('#btn-del-anexo-modal').onclick = () => confirmarExcluirAnexo(anexoId);
+  $('#modal').classList.add('on');
+}
+
+function confirmarExcluirAnexo(anexoId) {
+  const meta = (S.anexos_meta || []).find(a => a.id === anexoId);
+  if (!meta) return;
+
+  confirmar(`O documento <b>${esc(meta.nome)}</b> será excluído permanentemente.`, async () => {
+    await IDB.removerAnexos(anexoId);
+    atualizarListaAmbiente();
+  });
+}
+
+if (!window._anexosEvtLigado) {
+  window._anexosEvtLigado = true;
+  document.addEventListener('click', e => {
+    const btn = e.target.closest('[data-a]');
+    if (!btn) return;
+    const acao = btn.dataset.a;
+    if (acao === 'addAnexo') {
+      e.preventDefault();
+      escolherAnexoParaTarefa(btn.dataset.id);
+    } else if (acao === 'verAnexo') {
+      e.preventDefault();
+      abrirModalAnexo(btn.dataset.id);
+    } else if (acao === 'delAnexo') {
+      e.preventDefault();
+      confirmarExcluirAnexo(btn.dataset.id);
+    }
+  });
+}
+
+/* ==========================================================================
+   EDIÇÃO DIRETA (INLINE) DA DESCRIÇÃO DA TAREFA
+   ========================================================================== */
+function htmlDescricaoTarefa(t) {
+  const temDesc = Boolean(t.descricao && t.descricao.trim());
+  return `<p class="dcard-desc editable-desc ${temDesc ? '' : 'is-empty'}" data-a="editDesc" data-id="${t.id}" tabindex="0" role="button" title="Clique para ${temDesc ? 'editar' : 'adicionar'} a descrição">${temDesc ? esc(t.descricao) : 'Clique para adicionar uma descrição...'}</p>`;
+}
+
+function restaurarTextoDescricao(editor, t) {
+  if (!editor || !editor.isConnected) return;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = htmlDescricaoTarefa(t);
+  editor.replaceWith(tmp.firstElementChild);
+}
+
+function abrirEditorDescricao(pEl, tarefaId) {
+  if (!pEl || !pEl.isConnected) return;
+  const t = S.tarefas.find(x => x.id === tarefaId);
+  if (!t) return;
+
+  const editor = document.createElement('div');
+  editor.className = 'desc-editor';
+
+  const textarea = document.createElement('textarea');
+  textarea.rows = 2;
+  textarea.placeholder = 'Escreva os detalhes da tarefa...';
+  textarea.value = t.descricao || '';
+
+  const bar = document.createElement('div');
+  bar.className = 'desc-editor-bar';
+  bar.innerHTML = `
+    <span class="desc-editor-hint">Ctrl+Enter salva · Esc cancela</span>
+    <div class="desc-editor-acts">
+      <button type="button" class="btn s" data-desc-act="cancelar">Cancelar</button>
+      <button type="button" class="btn p s" data-desc-act="salvar">Salvar</button>
+    </div>
+  `;
+
+  editor.append(textarea, bar);
+  pEl.replaceWith(editor);
+
+  const ajustarAltura = () => {
+    textarea.style.height = 'auto';
+    textarea.style.height = textarea.scrollHeight + 'px';
+  };
+  ajustarAltura();
+  textarea.addEventListener('input', ajustarAltura);
+
+  let finalizado = false;
+
+  const cancelar = () => {
+    if (finalizado) return;
+    finalizado = true;
+    restaurarTextoDescricao(editor, t);
+  };
+
+  const salvar = async () => {
+    if (finalizado) return;
+    finalizado = true;
+    const novoValor = textarea.value.trim();
+    const mudou = novoValor !== (t.descricao || '').trim();
+    t.descricao = novoValor;
+    restaurarTextoDescricao(editor, t);
+    if (mudou) await IDB.salvar('tarefas', t);
+  };
+
+  /* Impede que o clique em Salvar/Cancelar dispare blur antes da ação */
+  editor.addEventListener('mousedown', e => {
+    if (e.target !== textarea) e.preventDefault();
+  });
+
+  bar.addEventListener('click', e => {
+    const btn = e.target.closest('[data-desc-act]');
+    if (!btn) return;
+    if (btn.dataset.descAct === 'cancelar') cancelar();
+    else if (btn.dataset.descAct === 'salvar') salvar();
+  });
+
+  textarea.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelar();
+    } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      salvar();
+    }
+  });
+
+  textarea.addEventListener('blur', e => {
+    if (e.relatedTarget && editor.contains(e.relatedTarget)) return;
+    salvar();
+  });
+
+  textarea.focus();
+  const fim = textarea.value.length;
+  textarea.setSelectionRange(fim, fim);
+}
+
+if (!window._editDescEvtLigado) {
+  window._editDescEvtLigado = true;
+  document.addEventListener('click', e => {
+    const pEl = e.target.closest('[data-a="editDesc"]');
+    if (!pEl) return;
+    e.preventDefault();
+    abrirEditorDescricao(pEl, pEl.dataset.id);
+  });
+
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const pEl = e.target.closest('.editable-desc');
+    if (!pEl) return;
+    e.preventDefault();
+    abrirEditorDescricao(pEl, pEl.dataset.id);
+  });
+}
+
+
+/* ==========================================================================
+   3. EVENTOS DE BUSCA E FORMULÁRIO RÁPIDO DE TAREFA
    ========================================================================== */
 function ligarEventosAmbiente(pid) {
   const inpBusca = $('#ws-search');
@@ -100,7 +380,7 @@ function ligarEventosAmbiente(pid) {
 }
 
 /* ==========================================================================
-   3. TELA: AMBIENTE DO PROJETO ATIVO
+   4. TELA: AMBIENTE DO PROJETO ATIVO
    ========================================================================== */
 V.ambiente = function () {
   const p = obterProjetoAmbiente();

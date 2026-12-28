@@ -3,8 +3,20 @@
 /* ==========================================================================
    1. ESTADO GLOBAL EM MEMÓRIA E TABELAS DO BANCO
    ========================================================================== */
-const STORES = ['projetos', 'tarefas', 'receitas', 'despesas', 'contas', 'compras'];
-const S = { projetos: [], tarefas: [], receitas: [], despesas: [], contas: [], compras: [] };
+const STORES_DADOS = ['projetos', 'tarefas', 'receitas', 'despesas', 'contas', 'compras'];
+const STORES = [...STORES_DADOS, 'anexos_meta'];
+const STORE_ARQUIVOS = 'anexos_arquivos';
+
+const S = {
+  projetos: [],
+  tarefas: [],
+  receitas: [],
+  despesas: [],
+  contas: [],
+  compras: [],
+  anexos_meta: []
+};
+
 const COL = {
   projeto: 'projetos',
   tarefa: 'tarefas',
@@ -15,7 +27,32 @@ const COL = {
 };
 
 /* ==========================================================================
-   2. GERENCIADOR DO BANCO LOCAL (INDEXEDDB)
+   2. CONVERSÃO DE ARQUIVOS (BLOB <-> BASE64 PARA BACKUP JSON)
+   ========================================================================== */
+function blobParaBase64(blob) {
+  return new Promise((res, rej) => {
+    const reader = new FileReader();
+    reader.onload = () => res(reader.result);
+    reader.onerror = () => rej(reader.error || new Error('Erro ao ler arquivo'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function base64ParaBlob(dataUrl, mimeFallback = 'application/octet-stream') {
+  const partes = String(dataUrl || '').split(',');
+  const header = partes.length > 1 ? partes[0] : '';
+  const b64 = partes.length > 1 ? partes[1] : partes[0];
+  const matchMime = header.match(/data:([^;]+);base64/i);
+  const mime = matchMime ? matchMime[1] : mimeFallback;
+  const bin = atob(b64);
+  const len = bin.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+/* ==========================================================================
+   3. GERENCIADOR DO BANCO LOCAL (INDEXEDDB)
    ========================================================================== */
 const IDB = {
   db: null,
@@ -27,14 +64,17 @@ const IDB = {
       let finalizado = false;
       const timer = setTimeout(() => {
         if (!finalizado) { finalizado = true; rej(new Error('timeout')); }
-      }, 2000);
+      }, 5000);
 
-      const req = indexedDB.open('meu_organizador_db', 2);
+      const req = indexedDB.open('meu_organizador_db', 3);
       req.onupgradeneeded = e => {
         const db = e.target.result;
         STORES.forEach(st => {
           if (!db.objectStoreNames.contains(st)) db.createObjectStore(st, { keyPath: 'id' });
         });
+        if (!db.objectStoreNames.contains(STORE_ARQUIVOS)) {
+          db.createObjectStore(STORE_ARQUIVOS, { keyPath: 'id' });
+        }
       };
       req.onsuccess = () => {
         if (finalizado) return;
@@ -54,7 +94,7 @@ const IDB = {
   },
 
   /* ==========================================================================
-     3. LEITURA, GRAVAÇÃO E EXCLUSÃO DE REGISTROS
+     4. LEITURA, GRAVAÇÃO E EXCLUSÃO DE REGISTROS
      ========================================================================== */
   async carregarTudo() {
     const db = await this.abrir();
@@ -96,8 +136,63 @@ const IDB = {
     } catch (e) {}
   },
 
+  /* --- Operações exclusivas dos anexos (metadados + binário atômico) --- */
+  async salvarAnexo(meta, blob) {
+    const db = await this.abrir();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(['anexos_meta', STORE_ARQUIVOS], 'readwrite');
+      tx.objectStore('anexos_meta').put(meta);
+      tx.objectStore(STORE_ARQUIVOS).put({ id: meta.id, blob });
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+      tx.onabort = () => rej(tx.error || new Error('Falha ao gravar documento'));
+    });
+  },
+
+  async obterArquivo(id) {
+    const db = await this.abrir();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(STORE_ARQUIVOS, 'readonly');
+      const req = tx.objectStore(STORE_ARQUIVOS).get(id);
+      req.onsuccess = () => res(req.result ? req.result.blob : null);
+      req.onerror = () => rej(req.error);
+    });
+  },
+
+  async obterTodosArquivos() {
+    const db = await this.abrir();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(STORE_ARQUIVOS, 'readonly');
+      const req = tx.objectStore(STORE_ARQUIVOS).getAll();
+      req.onsuccess = () => res(req.result || []);
+      req.onerror = () => rej(req.error);
+    });
+  },
+
+  async removerAnexos(ids) {
+    const lista = Array.isArray(ids) ? ids : [ids];
+    if (!lista.length) return;
+    const db = await this.abrir();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(['anexos_meta', STORE_ARQUIVOS], 'readwrite');
+      const osMeta = tx.objectStore('anexos_meta');
+      const osArq = tx.objectStore(STORE_ARQUIVOS);
+      lista.forEach(id => {
+        osMeta.delete(id);
+        osArq.delete(id);
+      });
+      tx.oncomplete = () => {
+        const setIds = new Set(lista);
+        S.anexos_meta = (S.anexos_meta || []).filter(a => !setIds.has(a.id));
+        res();
+      };
+      tx.onerror = () => rej(tx.error);
+      tx.onabort = () => rej(tx.error || new Error('Falha ao excluir documento'));
+    });
+  },
+
   /* ==========================================================================
-     4. RESTAURAÇÃO DE BACKUP E CONVERSÃO DE METAS ANTIGAS
+     5. RESTAURAÇÃO DE BACKUP E CONVERSÃO DE METAS ANTIGAS
      ========================================================================== */
   async restaurarTudo(dados) {
     const db = await this.abrir();
@@ -125,15 +220,51 @@ const IDB = {
     }
 
     const normalizado = { ...dados, tarefas: tarefasImportadas };
+    const temAnexos = Array.isArray(dados.anexos_meta) && Array.isArray(dados.anexos_arquivos);
+
+    /* Converte Base64 para Blob antes de abrir a transação do IndexedDB */
+    const mapaBlobs = new Map();
+    if (temAnexos) {
+      dados.anexos_arquivos.forEach(arq => {
+        if (!arq || !arq.id || !arq.base64) return;
+        try {
+          mapaBlobs.set(arq.id, base64ParaBlob(arq.base64, arq.tipo || 'application/octet-stream'));
+        } catch (err) {}
+      });
+    }
+
+    const metasValidas = temAnexos
+      ? dados.anexos_meta.filter(m => m && m.id && m.tarefaId && mapaBlobs.has(m.id))
+      : [];
+
+    /* Se o backup não trouxer documentos, preserva os que já estão neste aparelho */
+    const alvoStores = temAnexos ? [...STORES, STORE_ARQUIVOS] : [...STORES_DADOS];
+
     return new Promise((res, rej) => {
-      const tx = db.transaction(STORES, 'readwrite');
-      STORES.forEach(st => {
+      const tx = db.transaction(alvoStores, 'readwrite');
+      STORES_DADOS.forEach(st => {
         const os = tx.objectStore(st);
         os.clear();
         (normalizado[st] || []).forEach(item => { if (item && item.id) os.put(item); });
       });
-      tx.oncomplete = () => res();
+
+      if (temAnexos) {
+        const osMeta = tx.objectStore('anexos_meta');
+        const osArq = tx.objectStore(STORE_ARQUIVOS);
+        osMeta.clear();
+        osArq.clear();
+        metasValidas.forEach(meta => {
+          osMeta.put(meta);
+          osArq.put({ id: meta.id, blob: mapaBlobs.get(meta.id) });
+        });
+      }
+
+      tx.oncomplete = () => res({
+        comDocumentos: temAnexos,
+        anexosRestaurados: metasValidas.length
+      });
       tx.onerror = () => rej(tx.error);
+      tx.onabort = () => rej(tx.error || new Error('Transação abortada'));
     });
   }
 };

@@ -526,8 +526,53 @@ function ent(t, id) {
   };
 }
 
-function fechar() { $('#modal').classList.remove('on'); }
+/* ==========================================================================
+   8. UTILITÁRIOS DE DOCUMENTOS ANEXADOS (PDF / JPG)
+   ========================================================================== */
+const LIMITE_ANEXO_BYTES = 10 * 1024 * 1024; // 10 MB
+let urlAnexoAtivo = null;
+
+function limparUrlAnexo() {
+  if (urlAnexoAtivo) {
+    URL.revokeObjectURL(urlAnexoAtivo);
+    urlAnexoAtivo = null;
+  }
+}
+
+function anexosDeTarefa(tarefaId) {
+  return (S.anexos_meta || []).filter(a => a.tarefaId === tarefaId);
+}
+
+function formatarBytes(bytes) {
+  const b = Number(bytes) || 0;
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB`;
+  return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function ehArquivoAnexoValido(file) {
+  const mime = (file.type || '').toLowerCase();
+  const nome = (file.name || '').toLowerCase();
+  const ehPdf = mime === 'application/pdf' || nome.endsWith('.pdf');
+  const ehJpg = mime === 'image/jpeg' || mime === 'image/jpg' || nome.endsWith('.jpg') || nome.endsWith('.jpeg');
+  if (ehPdf) return { ok: true, tipo: 'application/pdf' };
+  if (ehJpg) return { ok: true, tipo: 'image/jpeg' };
+  return { ok: false, tipo: '' };
+}
+
+/* ==========================================================================
+   9. CONTROLE DE MODAIS E EXCLUSÃO COM LIMPEZA DE ANEXOS
+   ========================================================================== */
+function fechar() {
+  limparUrlAnexo();
+  const box = $('#box');
+  if (box) box.classList.remove('box-wide');
+  $('#modal').classList.remove('on');
+}
+
 function aviso(m) {
+  const box = $('#box');
+  if (box) box.classList.remove('box-wide');
   $('#box').innerHTML = `<p style="margin-top:4px">${m}</p><div class="acts"><button class="btn p" data-a="fechar">Entendi</button></div>`;
   $('#modal').classList.add('on');
 }
@@ -535,6 +580,8 @@ function aviso(m) {
 let pend = null;
 function confirmar(msg, fn, btnTxt = 'Sim, excluir') {
   pend = fn;
+  const box = $('#box');
+  if (box) box.classList.remove('box-wide');
   $('#box').innerHTML = `<h2 style="margin-top:0">Tem certeza?</h2><p>${msg}</p><div class="acts"><button class="btn" data-a="fechar">Cancelar</button><button class="btn p" data-a="sim">${btnTxt}</button></div>`;
   $('#modal').classList.add('on');
 }
@@ -543,18 +590,33 @@ function apagar(t, id) {
   const del = async () => {
     S[COL[t]] = S[COL[t]].filter(x => x.id !== id);
     await IDB.remover(COL[t], id);
+    if (t === 'tarefa') {
+      const aIds = anexosDeTarefa(id).map(a => a.id);
+      if (aIds.length) await IDB.removerAnexos(aIds);
+    }
     if (t === 'projeto' && getProjAtivoId() === id) setProjAtivoId('');
     render();
   };
 
   if (t === 'projeto') {
     const ts = tarefasDeProj(id);
-    return confirmar(`Este projeto tem ${ts.length} tarefa(s). Tudo isso também será excluído.`, async () => {
-      const tIds = ts.map(x => x.id);
+    const tIds = ts.map(x => x.id);
+    const aIds = (S.anexos_meta || []).filter(a => tIds.includes(a.tarefaId)).map(a => a.id);
+    const extraDocs = aIds.length ? ` e ${aIds.length} documento(s)` : '';
+    return confirmar(`Este projeto tem ${ts.length} tarefa(s)${extraDocs}. Tudo isso também será excluído.`, async () => {
       S.tarefas = S.tarefas.filter(x => x.projeto !== id);
       await IDB.remover('tarefas', tIds);
+      if (aIds.length) await IDB.removerAnexos(aIds);
       await del();
     });
   }
+
+  if (t === 'tarefa') {
+    const qtdDocs = anexosDeTarefa(id).length;
+    if (qtdDocs > 0) {
+      return confirmar(`Esta tarefa tem ${qtdDocs} documento(s) anexado(s). A tarefa e os documentos serão excluídos.`, del);
+    }
+  }
+
   confirmar('Este item será excluído e não poderá ser recuperado.', del);
 }

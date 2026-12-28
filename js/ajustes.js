@@ -24,6 +24,7 @@ V.config = function () {
   const nomeUsuario = typeof Rede !== 'undefined' ? (Rede.getNome() || 'Não definido') : 'Não definido';
   const plataforma = typeof Rede !== 'undefined' ? Rede.detectarPlataforma() : '';
   const naoLidas = typeof Rede !== 'undefined' ? Number(Rede.naoLidas || 0) : 0;
+  const qtdAnexos = (S.anexos_meta || []).length;
 
   return `
     <!-- 1. CONTA E PERFIL -->
@@ -109,17 +110,17 @@ V.config = function () {
       <div class="row">
         <div class="grow">
           <div class="t">Exportar backup</div>
-          <div class="m">Salva uma cópia de segurança (.json) de projetos e finanças</div>
+          <div class="m">Salva uma cópia (.json)${qtdAnexos ? ` · ${qtdAnexos} documento(s) salvo(s)` : ' de projetos e finanças'}</div>
         </div>
-        <button type="button" class="btn s" data-a="export">Baixar</button>
+        <button type="button" class="btn s" data-a="exportarBackup">Baixar</button>
       </div>
 
       <div class="row" style="border:0;padding-bottom:0">
         <div class="grow">
           <div class="t">Restaurar backup</div>
-          <div class="m">Importa um arquivo .json gerado anteriormente</div>
+          <div class="m">Importa um arquivo .json (com ou sem documentos anexados)</div>
         </div>
-        <button type="button" class="btn s" data-a="import">Restaurar</button>
+        <button type="button" class="btn s" data-a="importarBackup">Restaurar</button>
       </div>
     </div>
 
@@ -148,3 +149,196 @@ V.config = function () {
     </div>
   `;
 };
+
+/* ==========================================================================
+   BACKUP COM OPÇÃO DE INCLUIR DOCUMENTOS ANEXADOS
+   ========================================================================== */
+async function executarExportacaoBackup(incluirDocumentos) {
+  const payload = {
+    versao: 2,
+    exportado_em: new Date().toISOString(),
+    com_documentos: Boolean(incluirDocumentos),
+    projetos: S.projetos,
+    tarefas: S.tarefas,
+    receitas: S.receitas,
+    despesas: S.despesas,
+    contas: S.contas,
+    compras: S.compras
+  };
+
+  let docsExportados = 0;
+
+  if (incluirDocumentos) {
+    const registros = await IDB.obterTodosArquivos();
+    const mapa = new Map(registros.map(r => [r.id, r.blob]));
+    const metasOut = [];
+    const arqsOut = [];
+
+    for (const meta of (S.anexos_meta || [])) {
+      const blob = mapa.get(meta.id);
+      if (!blob) continue;
+      const base64 = await blobParaBase64(blob);
+      metasOut.push(meta);
+      arqsOut.push({ id: meta.id, tipo: meta.tipo, base64 });
+      docsExportados++;
+    }
+
+    payload.anexos_meta = metasOut;
+    payload.anexos_arquivos = arqsOut;
+  }
+
+  const sufixo = incluirDocumentos ? '-completo' : '';
+  const nomeArq = `meu-organizador-backup-${hoje()}${sufixo}.json`;
+  const blobJson = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+  const url = URL.createObjectURL(blobJson);
+
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nomeArq;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+  fechar();
+  aviso(
+    incluirDocumentos
+      ? `Backup completo gerado com <b>${docsExportados} documento(s)</b> (${formatarBytes(blobJson.size)}).`
+      : `Backup leve gerado com seus dados (${formatarBytes(blobJson.size)}).`
+  );
+}
+
+function abrirModalExportarBackup() {
+  const metas = S.anexos_meta || [];
+  if (!metas.length) {
+    executarExportacaoBackup(false).catch(() => aviso('Não foi possível gerar o backup agora.'));
+    return;
+  }
+
+  const bytesOrig = metas.reduce((acc, m) => acc + (Number(m.tamanho) || 0), 0);
+  const bytesEstJson = Math.round(bytesOrig * 1.34); // Aumento típico do Base64 no .json
+  const avisoGrande = bytesOrig > 30 * 1024 * 1024
+    ? `<div class="backup-warn">O arquivo ficará grande no celular; se preferir rapidez, use <b>Só dados</b>.</div>`
+    : '';
+
+  const box = $('#box');
+  box.classList.remove('box-wide');
+  box.innerHTML = `
+    <h2 style="margin-top:0">Exportar backup</h2>
+    <p style="margin:6px 0 12px">Quer incluir os documentos anexados nas tarefas junto com o backup?</p>
+    <div class="backup-info">
+      <div><b>${metas.length} documento(s)</b> salvo(s) (${formatarBytes(bytesOrig)})</div>
+      <div class="m">Tamanho estimado com documentos: ~${formatarBytes(bytesEstJson)}</div>
+    </div>
+    ${avisoGrande}
+    <div class="acts" style="flex-wrap:wrap">
+      <button type="button" class="btn" id="btn-exp-cancel">Cancelar</button>
+      <button type="button" class="btn" id="btn-exp-leve">Só dados</button>
+      <button type="button" class="btn p" id="btn-exp-completo">Com documentos</button>
+    </div>
+  `;
+  $('#modal').classList.add('on');
+
+  const travar = msg => {
+    box.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    const info = box.querySelector('.backup-info');
+    if (info) info.innerHTML = `<div class="t">${msg}</div>`;
+  };
+
+  $('#btn-exp-cancel').onclick = fechar;
+  $('#btn-exp-leve').onclick = () => {
+    travar('Gerando backup leve...');
+    executarExportacaoBackup(false).catch(() => aviso('Não foi possível gerar o backup.'));
+  };
+  $('#btn-exp-completo').onclick = () => {
+    travar('Empacotando documentos no backup...');
+    executarExportacaoBackup(true).catch(() => aviso('Não foi possível gerar o backup completo (verifique a memória disponível).'));
+  };
+}
+
+let inputBackupEl = null;
+function escolherArquivoBackup() {
+  if (!inputBackupEl) {
+    inputBackupEl = document.createElement('input');
+    inputBackupEl.type = 'file';
+    inputBackupEl.accept = '.json,application/json';
+    inputBackupEl.hidden = true;
+    document.body.appendChild(inputBackupEl);
+
+    inputBackupEl.addEventListener('change', async () => {
+      const file = inputBackupEl.files && inputBackupEl.files[0];
+      inputBackupEl.value = '';
+      if (!file) return;
+
+      let dados;
+      try {
+        dados = JSON.parse(await file.text());
+      } catch (err) {
+        return aviso('O arquivo selecionado não é um backup JSON válido.');
+      }
+
+      const chavesValidas = ['projetos', 'tarefas', 'receitas', 'despesas', 'contas', 'compras'];
+      if (!dados || typeof dados !== 'object' || !chavesValidas.some(k => Array.isArray(dados[k]))) {
+        return aviso('Este arquivo não parece ser um backup gerado pelo Meu Organizador.');
+      }
+
+      const temDocs = Array.isArray(dados.anexos_meta) && Array.isArray(dados.anexos_arquivos);
+      const qtdDocsAtuais = (S.anexos_meta || []).length;
+      const detalheDocs = temDocs
+        ? `Este arquivo inclui <b>${dados.anexos_meta.length} documento(s)</b>. Os dados e documentos atuais serão substituídos pelos do arquivo.`
+        : qtdDocsAtuais > 0
+          ? `Este arquivo contém <b>apenas dados</b> (sem documentos). Os <b>${qtdDocsAtuais} documento(s)</b> já salvos neste aparelho serão mantidos.`
+          : `Os dados atuais serão substituídos pelos do arquivo de backup.`;
+
+      const box = $('#box');
+      box.classList.remove('box-wide');
+      box.innerHTML = `
+        <h2 style="margin-top:0">Restaurar backup</h2>
+        <p>${detalheDocs}</p>
+        <div class="acts">
+          <button type="button" class="btn" id="btn-imp-cancel">Cancelar</button>
+          <button type="button" class="btn p" id="btn-imp-ok">Sim, restaurar</button>
+        </div>
+      `;
+      $('#modal').classList.add('on');
+
+      $('#btn-imp-cancel').onclick = fechar;
+      $('#btn-imp-ok').onclick = async () => {
+        box.querySelectorAll('button').forEach(b => { b.disabled = true; });
+        box.querySelector('p').innerHTML = 'Restaurando backup, aguarde...';
+        try {
+          const res = await IDB.restaurarTudo(dados);
+          await IDB.carregarTudo();
+          fechar();
+          render();
+          aviso(
+            res.comDocumentos
+              ? `Backup restaurado com sucesso (${res.anexosRestaurados} documento(s) recuperado(s)).`
+              : `Dados restaurados com sucesso${qtdDocsAtuais > 0 ? ' (seus documentos locais foram mantidos).' : '.'}`
+          );
+        } catch (err) {
+          fechar();
+          aviso('Não foi possível restaurar o backup. Verifique o espaço disponível no aparelho.');
+        }
+      };
+    });
+  }
+
+  inputBackupEl.value = '';
+  inputBackupEl.click();
+}
+
+if (!window._backupEvtLigado) {
+  window._backupEvtLigado = true;
+  document.addEventListener('click', e => {
+    const btn = e.target.closest('[data-a]');
+    if (!btn) return;
+    if (btn.dataset.a === 'exportarBackup') {
+      e.preventDefault();
+      abrirModalExportarBackup();
+    } else if (btn.dataset.a === 'importarBackup') {
+      e.preventDefault();
+      escolherArquivoBackup();
+    }
+  });
+}

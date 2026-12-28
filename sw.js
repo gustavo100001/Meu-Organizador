@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = 'meu-organizador-v31';
+const CACHE_NAME = 'meu-organizador-v33';
 const ARQUIVOS_BASE = [
   './',
   './index.html',
